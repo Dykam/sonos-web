@@ -49,12 +49,12 @@ module.exports = function Routes(sonosNetwork) {
   // This MUST come last - all router that we do not have endpoints for
   if (process.env.NODE_ENV === 'production') {
     // send back to the client index
-    this.router.get('*', (req, res) => {
+    this.router.get('/{*splat}', (req, res) => {
       res.sendFile(clientIndex);
     });
   } else {
     // send 404 error message
-    this.router.get('*', (req, res) => {
+    this.router.get('/{*splat}', (req, res) => {
       console.log('404');
       res.status(404).send({ status: '404', message: 'endpoint not found' });
     });

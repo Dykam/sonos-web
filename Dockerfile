@@ -1,26 +1,18 @@
-FROM node:16
+# Vue CLI 4 / webpack 4 cannot build on Node 17+ (OpenSSL 3 drops md4); Node 16 is only used to build
+FROM node:16-bullseye-slim AS client
+WORKDIR /client
+COPY client/package.json client/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY client/ ./
+RUN npm run build
 
-RUN apt-get update && \
-    apt-get install -y git && \
-    apt-get clean autoclean && apt-get autoremove --yes && \
-    rm -rf /var/lib/apt/lists/*
-
-RUN git clone https://github.com/sonos-web/sonos-web
-
-WORKDIR /sonos-web/client
-RUN npm install && \
-    npm run build && \
-    mv dist ../server/
-
-WORKDIR /sonos-web
-RUN rm -rf client
-
-WORKDIR /sonos-web/server
-RUN npm install && \
-	npm install https://github.com/stufisher/node-sonos#v1.15.0-test && \
-    mv .env.production .env && \
-    printf "\nREGION=EU\n" >> .env && \
-    printf "\nENHANCE_METADATA=true\n" >> .env
-
+FROM node:24-bookworm-slim
+ENV NODE_ENV=production PORT=5050 REGION=EU
+WORKDIR /app
+COPY server/package.json server/package-lock.json ./
+RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
+COPY server/src ./src
+COPY --from=client /client/dist ./dist
+USER node
 EXPOSE 5050
-CMD npm start
+CMD ["node", "src/server.js"]

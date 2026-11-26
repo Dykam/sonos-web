@@ -1,6 +1,7 @@
 const {
   DeviceDiscovery, Listener, SpotifyRegion, Helpers,
 } = require('sonos');
+const superagent = require('superagent');
 const { NoDevicesFound } = require('./SonosNetworkErrors');
 const {
   DiscoveringSonosDevices,
@@ -22,6 +23,7 @@ class SonosNetwork {
     this.musicLibrary = null;
 
     this._init();
+    this.listener.on('ZonesChanged', (zoneData) => { this._onZonesChangedEvent(zoneData); });
     this.socketio.on('connection', () => {
       if (this.initializing) {
         this.socketio.emit(DiscoveringSonosDevices);
@@ -47,6 +49,12 @@ class SonosNetwork {
   _init() {
     this.initializing = true;
     this._discover(this.timeout).then((devices) => {
+      if (devices.length === 0) {
+        this.initializing = false;
+        console.log('No Sonos devices found');
+        this.socketio.emit(NoSonosDevicesFound);
+        return;
+      }
       if (!this.musicLibrary) {
         this.musicLibrary = new MusicLibrary(devices[0]);
       }
@@ -78,47 +86,50 @@ class SonosNetwork {
  * @returns {Array} All devices found on the network
  */
   async _discover() {
+    this.socketio.emit(DiscoveringSonosDevices);
+    this.devices = [];
     return new Promise((resolve) => {
-      this.socketio.emit(DiscoveringSonosDevices);
-      this.devices = [];
-      const sonosSearch = DeviceDiscovery({ timeout: this.timeout });
-
-      sonosSearch.on('DeviceAvailable', async (sonosDevice) => {
-        const device = sonosDevice;
-        device.deviceDescription().then((description) => {
-          device.name = description.roomName;
-          device.displayName = description.displayName;
-          if (process.env.REGION) {
-            if (process.env.REGION in SpotifyRegion) {
-              device.setSpotifyRegion(SpotifyRegion[process.env.REGION]);
-              console.log(`Setting spotify region to ${process.env.REGION}`);
-            } else {
-              console.error(`Specified region ${process.env.REGION} is not valid`);
-            }
-          }
-          const UUID = description.UDN.split('uuid:')[1];
-          device.id = UUID;
-          this.listener.subscribeTo(device).then(() => {
-            this.devices.push(device);
-          }).catch((error) => {
-            switch (error.statusCode) {
-              case 500:
-                // We get this error when attempting to subscribe
-                // to satellite speakers that are invisible
-                // Don't know of an easy way at this point to filter them out
-                // We don't want to or need to subscribe to them
-                break;
-              default:
-                console.log(error);
-            }
-          });
-        });
+      // Binding to the listener address sends the SSDP search out of that interface
+      // rather than the one the default route points at
+      const sonosSearch = DeviceDiscovery({
+        timeout: this.timeout,
+        address: process.env.SONOS_LISTENER,
       });
-
+      sonosSearch.on('DeviceAvailable', (sonosDevice) => {
+        this._addDevice(sonosDevice).catch((error) => console.log(error));
+      });
       sonosSearch.on('timeout', () => {
         resolve(this.devices);
       });
     });
+  }
+
+  /**
+   * Describes and subscribes to a device, then adds it to this.devices
+   * @param {Sonos} sonosDevice
+   */
+  async _addDevice(sonosDevice) {
+    const device = sonosDevice;
+    const description = await device.deviceDescription();
+    device.name = description.roomName;
+    device.displayName = description.displayName;
+    if (process.env.REGION) {
+      if (process.env.REGION in SpotifyRegion) {
+        device.setSpotifyRegion(SpotifyRegion[process.env.REGION]);
+        console.log(`Setting spotify region to ${process.env.REGION}`);
+      } else {
+        console.error(`Specified region ${process.env.REGION} is not valid`);
+      }
+    }
+    const UUID = description.UDN.split('uuid:')[1];
+    device.id = UUID;
+    try {
+      await this.listener.subscribeTo(device);
+      this.devices.push(device);
+    } catch (error) {
+      // Invisible satellite speakers reject subscriptions with a 500; they are not needed
+      if (error.statusCode !== 500) console.log(error);
+    }
   }
 
   /**
@@ -135,8 +146,6 @@ class SonosNetwork {
       device.on('RenderingControl', () => { this._onRenderingControlEvent(device); });
       device.on('QueueChanged', () => { this._onQueueChangedEvent(device); });
     });
-    // Global events
-    this.listener.on('ZonesChanged', (zoneData) => { this._onZonesChangedEvent(zoneData); });
   }
 
   _onAVTransportEvent(device) {
@@ -342,9 +351,9 @@ class SonosNetwork {
    */
   async setGroupMute(groupId, mute) {
     const group = this.zoneGroups.find((zg) => zg.id === groupId);
-    [group.coordinator, ...group.members].map(async (member) => {
-      await member.device.setMuted(mute);
-    });
+    await Promise.all([group.coordinator, ...group.members].map(
+      (member) => member.device.setMuted(mute),
+    ));
   }
 
   /**
@@ -362,7 +371,7 @@ class SonosNetwork {
     // moving a track further down the list, we need to transform
     // the 'to' value into a proper insertBefore value
     if (to > from) to += 1;
-    group.coordinator.device.reorderTracksInQueue(from, 1, to);
+    await group.coordinator.device.reorderTracksInQueue(from, 1, to);
   }
 
   /**
@@ -436,7 +445,7 @@ class SonosNetwork {
           }
           const queuePosition = group.queue
             ? Math.max(...group.queue.map((item) => item.queuePosition)) + 1 : 1;
-          await group.coordinator.device.queue(uri, queuePosition);
+          await SonosNetwork._queue(group.coordinator.device, uri, queuePosition);
           await group.coordinator.device.selectTrack(queuePosition);
           await group.coordinator.device.play();
         }
@@ -458,7 +467,7 @@ class SonosNetwork {
     if (uri) {
       const queuePosition = group.queue
         ? Math.max(...group.queue.map((item) => item.queuePosition)) + 1 : 1;
-      await group.coordinator.device.queue(uri, queuePosition);
+      await SonosNetwork._queue(group.coordinator.device, uri, queuePosition);
     }
   }
 
@@ -471,7 +480,7 @@ class SonosNetwork {
     const group = this.zoneGroups.find((zg) => zg.id === groupId);
     const uri = await this._getURIFromData(group.coordinator.id, data);
     if (uri) {
-      await group.coordinator.device.queue(uri);
+      await SonosNetwork._queue(group.coordinator.device, uri);
     }
   }
 
@@ -486,7 +495,7 @@ class SonosNetwork {
     if (uri) {
       const trackNumber = data.songNumber || 1;
       await group.coordinator.device.flush();
-      await group.coordinator.device.queue(uri);
+      await SonosNetwork._queue(group.coordinator.device, uri);
       await group.coordinator.device.selectQueue();
       await group.coordinator.device.selectTrack(trackNumber);
       await group.coordinator.device.play();
@@ -702,6 +711,68 @@ class SonosNetwork {
   }
 
   /**
+   * Queues a uri with the SoundCloud metadata node-sonos does not generate
+   * @param {Sonos} device
+   * @param {String} uri
+   * @param {Number} position 1-based queue position, 0 for the end
+   */
+  static _queue(device, uri, position = 0) {
+    return device.queue(SonosNetwork._uriOptions(device, uri), position);
+  }
+
+  /**
+   * @param {Sonos} device
+   * @param {String} uri
+   * @returns {Object} { uri, metadata }
+   */
+  static _uriOptions(device, uri) {
+    const didl = (id, title, upnpClass) => '<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns:r="urn:schemas-rinconnetworks-com:metadata-1-0/" xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/">'
+      + `<item id="${id}" restricted="true"><dc:title>${title}</dc:title><upnp:class>${upnpClass}</upnp:class>`
+      + '<desc id="cdudn" nameSpace="urn:schemas-rinconnetworks-com:metadata-1-0/">SA_RINCON40967_X_#Svc40967-0-Token</desc></item></DIDL-Lite>';
+
+    const track = uri.match(/^x-sonos-http:track:(\d+)\.mp3\?sid=160&/);
+    if (track) {
+      return { uri, metadata: didl(`10032020track%3a${track[1]}`, 'Soundcloud Track', 'object.item.audioItem.musicTrack') };
+    }
+    if (uri.startsWith('x-rincon-cpcontainer:100f206cuser-tracks')) {
+      const [id] = uri.replace('x-rincon-cpcontainer:', '').split('?');
+      return { uri, metadata: didl(id, 'Sound Cloud User', 'object.container.playlistContainer.sameArtist') };
+    }
+    return Helpers.GenerateMetadata(uri, undefined, device.options.spotify.region);
+  }
+
+  /**
+   * Adds radio station art and title, and SoundCloud art, missing from Sonos track metadata
+   * @param {Sonos} device
+   * @param {Object} track The result of AVTransport CurrentTrack
+   */
+  static async _enhanceTrack(device, track) {
+    const enhanced = track;
+    const mediaInfo = await device.avTransportService().GetMediaInfo();
+    if (mediaInfo && mediaInfo.CurrentURI && mediaInfo.CurrentURI.startsWith('x-sonosapi-stream')) {
+      enhanced.albumArtURL = `http://${device.host}:${device.port}/getaa?s=1&u=${encodeURIComponent(mediaInfo.CurrentURI)}`;
+      if (!enhanced.artist && mediaInfo.CurrentURIMetaData) {
+        const station = Helpers.ParseDIDL(await Helpers.ParseXml(mediaInfo.CurrentURIMetaData));
+        enhanced.artist = station.title;
+      }
+    }
+
+    const soundcloudTrack = /x-sonos-http:track%3a(\d+)\.mp3\?sid=160/.exec(track.uri || '');
+    if (soundcloudTrack && process.env.SOUNDCLOUD_CLIENT_ID) {
+      try {
+        const res = await superagent.get(`https://api-v2.soundcloud.com/tracks/${soundcloudTrack[1]}`)
+          .query({ client_id: process.env.SOUNDCLOUD_CLIENT_ID });
+        if (res.body && res.body.artwork_url) {
+          enhanced.albumArtURL = res.body.artwork_url.replace('large', 't500x500');
+        }
+      } catch (error) {
+        console.log(`Soundcloud artwork lookup failed: ${error.message}`);
+      }
+    }
+    return enhanced;
+  }
+
+  /**
    * Returns the zone group that a device belongs to
    * @param {String} deviceId
    * @returns {Object|null} Zone Group found for the given deviceId or null
@@ -818,7 +889,10 @@ class SonosNetwork {
      * uri
      * queuePosition
      */
-    const currentTrack = await zone.avTransportService().CurrentTrack();
+    const currentTrack = await SonosNetwork._enhanceTrack(
+      zone,
+      await zone.avTransportService().CurrentTrack(),
+    );
 
     const tvPlaying = positionInfo.TrackURI.match(/^x-sonos-htastream:/) !== null;
     const lineInPlaying = positionInfo.TrackURI.match(/^x-rincon-stream:/) !== null;

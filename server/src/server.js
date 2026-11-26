@@ -27,6 +27,11 @@ function exitGracefully() {
   });
 }
 
+// A failed call to one speaker (e.g. ungrouping a stereo pair) must not take down the server
+process.on('unhandledRejection', (error) => {
+  console.error('Unhandled rejection:', error);
+});
+
 process.on('SIGINT', () => {
   exitGracefully();
 });
