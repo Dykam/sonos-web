@@ -163,7 +163,14 @@ class Spotify {
 
   async getPlaylist(id) {
     const data = await this.spotifyApi.getPlaylist(id);
-    const items = withTrack(data.body.tracks.items).map(({ track }) => ({
+    // Development-mode apps get `items` (entries hold `item`) instead of `tracks`, and only for
+    // playlists the user owns or collaborates on; other playlists come back without contents
+    const page = data.body.items || data.body.tracks;
+    if (!page) {
+      throw new Error('Spotify only shares the tracks of playlists you own or collaborate on');
+    }
+    const entries = page.items.map((entry) => entry && { track: entry.item || entry.track });
+    const items = withTrack(entries).map(({ track }) => ({
       title: track.name,
       uri: track.uri,
       artist: firstArtist(track.artists).name,
@@ -173,7 +180,7 @@ class Spotify {
       albumArtURI: imageURL(track.album.images),
     }));
     return {
-      total: String(data.body.tracks.total),
+      total: String(page.total),
       returned: String(items.length),
       items,
       uri: data.body.uri,

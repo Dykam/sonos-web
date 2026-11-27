@@ -114,7 +114,7 @@ export default {
 
         this.$emit('loaded-items', result.data);
         this.loading = false;
-        // A batch that doesn't fill the page leaves nothing to scroll, so check once it has rendered
+        // A batch that doesn't fill the page leaves nothing to scroll; check once it's rendered
         this.$nextTick(this.loadOnScroll);
       } catch (error) {
         this.$emit('loading-error', error);
