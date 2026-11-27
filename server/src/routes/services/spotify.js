@@ -120,6 +120,13 @@ module.exports = function SpotifyRoutes(spotify) {
       res.status(500).send(error.message);
     }
   });
+  this.router.get('/track/:id', async (req, res) => {
+    try {
+      res.status(200).send(await this.spotify.getTrackLinks(req.params.id));
+    } catch (error) {
+      res.status(error.statusCode || 500).send(error.message);
+    }
+  });
   this.router.get('/album/:id', async (req, res) => {
     try {
       const album = await this.spotify.getAlbum(req.params.id);

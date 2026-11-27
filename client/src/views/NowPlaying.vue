@@ -22,26 +22,20 @@
                   {{ track }}
                 </div>
                 <v-layout justify-center>
-                  <router-link
+                  <component :is="artistLink ? 'router-link' : 'span'"
                     @mouseover="tooltipOnOverFlow"
-                    :to="`/artist/${encodedArtist}`"
+                    :to="artistLink"
                     class="item-link artist text-truncate text-xs-center pa-0">
                     {{ artist }}
-                  </router-link>
-                  <span v-if="artist" class="item-link-separator">•</span>
-                  <router-link
-                    v-if="artist"
+                  </component>
+                  <span v-if="artist && album" class="item-link-separator">•</span>
+                  <component :is="albumLink ? 'router-link' : 'span'"
+                    v-if="album"
                     @mouseover="tooltipOnOverFlow"
-                    :to="`/album/${encodedAlbum}`"
+                    :to="albumLink"
                     class="item-link album text-truncate text-xs-center pa-0">
                     {{ album }}
-                  </router-link>
-                  <router-link
-                    v-else-if="album"
-                    @mouseover="tooltipOnOverFlow"
-                    class="item-link album text-truncate text-xs-center pa-0">
-                    {{ album }}
-                  </router-link>
+                  </component>
                 </v-layout>
               </v-card-title>
             </div>
@@ -55,12 +49,51 @@
 <script>
 import RoomDropdownMenu from '@/components/RoomDropdownMenu.vue';
 import tooltipOnOverflow from '@/mixins/tooltipOnOverflow';
+import spotifyAPI from '@/services/API/services/spotify';
 
 export default {
   name: 'NowPlaying',
   mixins: [tooltipOnOverflow],
   components: { RoomDropdownMenu },
+  data: () => ({
+    spotifyLinks: null,
+  }),
+  watch: {
+    spotifyTrackId: {
+      immediate: true,
+      async handler(trackId) {
+        this.spotifyLinks = null;
+        if (!trackId) return;
+        try {
+          const response = await spotifyAPI.getTrackLinks(trackId);
+          if (trackId === this.spotifyTrackId) this.spotifyLinks = response.data;
+        } catch (error) {
+          // Not authorized with Spotify, or the lookup failed: names stay unlinked
+        }
+      },
+    },
+  },
   computed: {
+    spotifyTrackId() {
+      const uri = this.activeZoneGroup && this.activeZoneGroup.track
+        && this.activeZoneGroup.track.uri;
+      const match = uri && decodeURIComponent(uri).match(/spotify:track:([A-Za-z0-9]+)/);
+      return match ? match[1] : null;
+    },
+    artistLink() {
+      if (this.spotifyTrackId) {
+        const id = this.spotifyLinks && this.spotifyLinks.artistURI;
+        return id ? `/spotify/artist/${id}` : null;
+      }
+      return this.artist ? `/artist/${this.encodedArtist}` : null;
+    },
+    albumLink() {
+      if (this.spotifyTrackId) {
+        const id = this.spotifyLinks && this.spotifyLinks.albumURI;
+        return id ? `/spotify/album/${id}` : null;
+      }
+      return this.artist ? `/album/${this.encodedAlbum}` : null;
+    },
     documentTitle() {
       return this.$store.state.documentTitleForActiveGroup || 'Now Playing - Sonos Web';
     },

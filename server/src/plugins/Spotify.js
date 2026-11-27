@@ -207,6 +207,16 @@ class Spotify {
     };
   }
 
+  async getTrackLinks(id) {
+    const refreshData = await this.spotifyApi.refreshAccessToken();
+    this.spotifyApi.setAccessToken(refreshData.body.access_token);
+    const { body } = await this.spotifyApi.getTrack(id);
+    return {
+      albumURI: idFromURI(body.album && body.album.uri),
+      artistURI: idFromURI(firstArtist(body.artists).uri),
+    };
+  }
+
   async getAlbum(id) {
     const data = await this.spotifyApi.getAlbum(id);
     const items = present(await this._allItems(data.body.tracks)).map((item) => ({

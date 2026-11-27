@@ -32,6 +32,9 @@ export default {
   searchSongs(options) {
     return axios.get('/search/songs', { params: options });
   },
+  getTrackLinks(trackId) {
+    return axios.get(`/track/${trackId}`);
+  },
   get(path) {
     return axios.get(path.replace('/spotify', ''));
   },

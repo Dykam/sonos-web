@@ -21,6 +21,16 @@ Vue.prototype.$Base64 = Base64;
 Vue.use(VueLazyload, {
   error: store.state.defaultAlbumArtURL,
   loading: store.state.defaultAlbumArtURL,
+  filter: {
+    // Speaker artwork is plain http; load it through the server so https pages can show it
+    speakerArtwork(listener) {
+      if (/^http:\/\/[^/]+:1400\//.test(listener.src)) {
+        const server = process.env.VUE_APP_SERVER || '';
+        // eslint-disable-next-line no-param-reassign
+        listener.src = `${server}/api/albumart?url=${encodeURIComponent(listener.src)}`;
+      }
+    },
+  },
 });
 Vue.component('vue-headful', vueHeadful);
 Vue.component('ErrorView', ErrorView);
