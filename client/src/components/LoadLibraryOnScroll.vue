@@ -38,10 +38,12 @@ export default {
   }),
   created() {
     window.addEventListener('scroll', this.loadOnScroll, { passive: true });
+    window.addEventListener('resize', this.loadOnScroll, { passive: true });
     this.loadItems();
   },
   beforeDestroy() {
     window.removeEventListener('scroll', this.loadOnScroll, { passive: true });
+    window.removeEventListener('resize', this.loadOnScroll, { passive: true });
   },
   methods: {
     loadFromSearch() {
@@ -112,6 +114,8 @@ export default {
 
         this.$emit('loaded-items', result.data);
         this.loading = false;
+        // A batch that doesn't fill the page leaves nothing to scroll, so check once it has rendered
+        this.$nextTick(this.loadOnScroll);
       } catch (error) {
         this.$emit('loading-error', error);
       }
