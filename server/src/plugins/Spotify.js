@@ -1,6 +1,14 @@
 const crypto = require('crypto');
 const SpotifyWebApi = require('spotify-web-api-node');
 
+// Spotify returns null for missing covers and unavailable tracks. Paged lists keep every entry:
+// the client derives the next offset from the returned count.
+const imageURL = (images) => (images && images.length ? images[0].url : null);
+const idFromURI = (uri) => (uri ? uri.split(':').slice(-1)[0] : null);
+const firstArtist = (artists) => (artists && artists[0]) || {};
+const present = (items) => items.filter(Boolean);
+const withTrack = (items) => items.filter((item) => item && item.track);
+
 class Spotify {
   constructor(sonosNetwork) {
     this.sonosNetwork = sonosNetwork;
@@ -55,7 +63,7 @@ class Spotify {
       uri: item.uri,
       artist: null,
       album: null,
-      albumArtURI: item.images[0].url,
+      albumArtURI: imageURL(item.images),
     }));
     const result = { total: String(data.body.total), returned: String(items.length), items };
     return result;
@@ -68,10 +76,10 @@ class Spotify {
     const items = data.body.items.map((item) => ({
       title: item.album.name,
       uri: item.album.uri,
-      artist: item.album.artists[0].name,
-      artistURI: item.album.artists[0].uri.split(':').slice(-1)[0],
+      artist: firstArtist(item.album.artists).name,
+      artistURI: idFromURI(firstArtist(item.album.artists).uri),
       album: null,
-      albumArtURI: item.album.images[0].url,
+      albumArtURI: imageURL(item.album.images),
     }));
     const result = { total: String(data.body.total), returned: String(items.length), items };
     return result;
@@ -82,14 +90,14 @@ class Spotify {
     this.spotifyApi.setAccessToken(refreshData.body.access_token);
 
     const data = await this.spotifyApi.getMySavedTracks(options);
-    const items = data.body.items.map((item) => ({
-      title: item.track.name,
-      uri: item.track.uri,
-      artist: item.track.album.artists[0].name,
-      artistURI: item.track.album.artists[0].uri.split(':').slice(-1)[0],
-      albumURI: item.track.album.uri.split(':').slice(-1)[0],
-      album: item.track.album.name,
-      albumArtURI: item.track.album.images[0].url,
+    const items = data.body.items.map(({ track }) => ({
+      title: track.name,
+      uri: track.uri,
+      artist: firstArtist(track.album.artists).name,
+      artistURI: idFromURI(firstArtist(track.album.artists).uri),
+      albumURI: idFromURI(track.album.uri),
+      album: track.album.name,
+      albumArtURI: imageURL(track.album.images),
     }));
     return { total: String(data.body.total), returned: String(items.length), items };
   }
@@ -103,7 +111,7 @@ class Spotify {
       uri: item.uri,
       artist: null,
       album: null,
-      albumArtURI: item.images[0].url,
+      albumArtURI: imageURL(item.images),
     }));
     return { total: String(data.body.playlists.total), returned: String(items.length), items };
   }
@@ -115,10 +123,10 @@ class Spotify {
     const items = data.body.albums.items.map((item) => ({
       title: item.name,
       uri: item.uri,
-      artist: item.artists[0].name,
-      artistURI: item.artists[0].uri.split(':').slice(-1)[0],
+      artist: firstArtist(item.artists).name,
+      artistURI: idFromURI(firstArtist(item.artists).uri),
       album: null,
-      albumArtURI: item.images && item.images[0].url,
+      albumArtURI: imageURL(item.images),
     }));
     return { total: String(data.body.albums.total), returned: String(items.length), items };
   }
@@ -132,7 +140,7 @@ class Spotify {
       uri: item.uri,
       artist: null,
       album: null,
-      albumArtURI: item.images[0] ? item.images[0].url : null,
+      albumArtURI: imageURL(item.images),
     }));
     return { total: String(data.body.artists.total), returned: String(items.length), items };
   }
@@ -144,25 +152,25 @@ class Spotify {
     const items = data.body.tracks.items.map((item) => ({
       title: item.name,
       uri: item.uri,
-      artist: item.album.artists[0].name,
-      artistURI: item.album.artists[0].uri.split(':').slice(-1)[0],
-      albumURI: item.album.uri.split(':').slice(-1)[0],
+      artist: firstArtist(item.album.artists).name,
+      artistURI: idFromURI(firstArtist(item.album.artists).uri),
+      albumURI: idFromURI(item.album.uri),
       album: item.album.name,
-      albumArtURI: item.album.images[0].url,
+      albumArtURI: imageURL(item.album.images),
     }));
     return { total: String(data.body.tracks.total), returned: String(items.length), items };
   }
 
   async getPlaylist(id) {
     const data = await this.spotifyApi.getPlaylist(id);
-    const items = data.body.tracks.items.map((item) => ({
-      title: item.track.name,
-      uri: item.track.uri,
-      artist: item.track.artists[0].name,
-      artistURI: item.track.artists[0].uri.split(':').slice(-1)[0],
-      album: item.track.album.name,
-      albumURI: item.track.album.uri.split(':').slice(-1)[0],
-      albumArtURI: item.track.album.images[0].url,
+    const items = withTrack(data.body.tracks.items).map(({ track }) => ({
+      title: track.name,
+      uri: track.uri,
+      artist: firstArtist(track.artists).name,
+      artistURI: idFromURI(firstArtist(track.artists).uri),
+      album: track.album.name,
+      albumURI: idFromURI(track.album.uri),
+      albumArtURI: imageURL(track.album.images),
     }));
     return {
       total: String(data.body.tracks.total),
@@ -170,7 +178,7 @@ class Spotify {
       items,
       uri: data.body.uri,
       name: data.body.name,
-      albumArtURI: data.body.images[0].url,
+      albumArtURI: imageURL(data.body.images),
     };
   }
 
@@ -186,25 +194,27 @@ class Spotify {
       items,
       uri: data.body.uri,
       name: data.body.name,
-      artist: data.body.artists[0].name,
-      artistURI: data.body.artists[0].uri.split(':').slice(-1)[0],
-      albumArtURI: data.body.images[0].url,
+      artist: firstArtist(data.body.artists).name,
+      artistURI: idFromURI(firstArtist(data.body.artists).uri),
+      albumArtURI: imageURL(data.body.images),
     };
   }
 
   async getArtistAlbums(id) {
     const data = await this.spotifyApi.getArtistAlbums(id);
-    const items = data.body.items.map((item) => ({
+    const albums = present(data.body.items);
+    const items = albums.map((item) => ({
       title: item.name,
       uri: item.uri,
-      albumArtURI: item.images[0].url,
+      albumArtURI: imageURL(item.images),
     }));
+    const artist = albums.length ? firstArtist(albums[0].artists) : {};
     return {
       total: String(data.body.total),
       returned: String(items.length),
       items,
-      uri: data.body.items[0].artists[0].uri,
-      name: data.body.items[0].artists[0].name,
+      uri: artist.uri,
+      name: artist.name,
     };
   }
 }
