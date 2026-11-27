@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const SpotifyWebApi = require('spotify-web-api-node');
 
 class Spotify {
@@ -14,7 +15,8 @@ class Spotify {
   }
 
   get authorizeURL() {
-    return this.spotifyApi.createAuthorizeURL(this.authScopes, '');
+    // Spotify rejects an empty state parameter
+    return this.spotifyApi.createAuthorizeURL(this.authScopes, crypto.randomBytes(8).toString('hex'));
   }
 
   async checkAuthorization(tokens) {
