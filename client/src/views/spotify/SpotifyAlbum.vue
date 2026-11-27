@@ -30,7 +30,7 @@
             </router-link>
             <div class="total-top mt-2 text-xs-center
               subtitle-1
- font-weight-bold d-block no-select">
+ font-weight-bold d-block no-select" v-if="!album.tracksUnavailable">
               {{ album.total }}
               <span class="grey--text text-uppercase caption font-weight-bold">
                 {{ songLabel }}
@@ -39,7 +39,7 @@
             <play-button-menu buttonClass="mt-3 mb-0" :uriData="uriData"></play-button-menu>
             <div class="total-bottom text-xs-center
               subtitle-1
- font-weight-bold d-block no-select">
+ font-weight-bold d-block no-select" v-if="!album.tracksUnavailable">
               {{ album.total }}
               <span class="grey--text text-uppercase caption font-weight-bold">
                 {{ songLabel }}
@@ -49,7 +49,11 @@
         </div>
       </v-flex>
       <v-flex xs12 lg7 px-2>
-        <song-list :songs="songs" :doubleClickURIData="uriData"
+        <div v-if="album.tracksUnavailable" class="grey--text body-1 pa-3">
+          Spotify only shares the tracks of playlists you own or collaborate on.
+          Playing the playlist still works.
+        </div>
+        <song-list v-else :songs="songs" :doubleClickURIData="uriData"
           :albumMode="!isPlaylist" :isSpotify="true"></song-list>
       </v-flex>
     </v-layout>

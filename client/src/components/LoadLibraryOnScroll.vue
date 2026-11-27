@@ -88,7 +88,7 @@ export default {
           result = await this.asyncLoadMethod(options);
         }
 
-        if (result.data.total === '0') {
+        if (result.data.total === '0' && !result.data.tracksUnavailable) {
           const error = new Error('404: Not Found');
           error.response = {
             status: 404,

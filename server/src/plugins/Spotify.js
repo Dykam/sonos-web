@@ -1,8 +1,10 @@
 const crypto = require('crypto');
 const SpotifyWebApi = require('spotify-web-api-node');
+const superagent = require('superagent');
 
 // Spotify returns null for missing covers and unavailable tracks. Paged lists keep every entry:
-// the client derives the next offset from the returned count.
+// the client derives the next offset from the returned count. Detail views (playlist, album,
+// artist) return everything at once with total equal to returned, so the client stops loading.
 const imageURL = (images) => (images && images.length ? images[0].url : null);
 const idFromURI = (uri) => (uri ? uri.split(':').slice(-1)[0] : null);
 const firstArtist = (artists) => (artists && artists[0]) || {};
@@ -161,15 +163,36 @@ class Spotify {
     return { total: String(data.body.tracks.total), returned: String(items.length), items };
   }
 
+  async _allItems(page) {
+    const items = [...page.items];
+    let { next } = page;
+    while (next) {
+      // eslint-disable-next-line no-await-in-loop
+      const response = await superagent.get(next)
+        .set('Authorization', `Bearer ${this.spotifyApi.getAccessToken()}`);
+      items.push(...response.body.items);
+      next = response.body.next;
+    }
+    return items;
+  }
+
   async getPlaylist(id) {
     const data = await this.spotifyApi.getPlaylist(id);
+    const playlist = {
+      uri: data.body.uri,
+      name: data.body.name,
+      albumArtURI: imageURL(data.body.images),
+    };
     // Development-mode apps get `items` (entries hold `item`) instead of `tracks`, and only for
     // playlists the user owns or collaborates on; other playlists come back without contents
     const page = data.body.items || data.body.tracks;
     if (!page) {
-      throw new Error('Spotify only shares the tracks of playlists you own or collaborate on');
+      return {
+        ...playlist, total: '0', returned: '0', items: [], tracksUnavailable: true,
+      };
     }
-    const entries = page.items.map((entry) => entry && { track: entry.item || entry.track });
+    const entries = (await this._allItems(page))
+      .map((entry) => entry && { track: entry.item || entry.track });
     const items = withTrack(entries).map(({ track }) => ({
       title: track.name,
       uri: track.uri,
@@ -180,23 +203,18 @@ class Spotify {
       albumArtURI: imageURL(track.album.images),
     }));
     return {
-      total: String(page.total),
-      returned: String(items.length),
-      items,
-      uri: data.body.uri,
-      name: data.body.name,
-      albumArtURI: imageURL(data.body.images),
+      ...playlist, total: String(items.length), returned: String(items.length), items,
     };
   }
 
   async getAlbum(id) {
     const data = await this.spotifyApi.getAlbum(id);
-    const items = data.body.tracks.items.map((item) => ({
+    const items = present(await this._allItems(data.body.tracks)).map((item) => ({
       title: item.name,
       uri: item.uri,
     }));
     return {
-      total: String(data.body.tracks.total),
+      total: String(items.length),
       returned: String(items.length),
       items,
       uri: data.body.uri,
@@ -209,7 +227,7 @@ class Spotify {
 
   async getArtistAlbums(id) {
     const data = await this.spotifyApi.getArtistAlbums(id);
-    const albums = present(data.body.items);
+    const albums = present(await this._allItems(data.body));
     const items = albums.map((item) => ({
       title: item.name,
       uri: item.uri,
@@ -217,7 +235,7 @@ class Spotify {
     }));
     const artist = albums.length ? firstArtist(albums[0].artists) : {};
     return {
-      total: String(data.body.total),
+      total: String(items.length),
       returned: String(items.length),
       items,
       uri: artist.uri,
